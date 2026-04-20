@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>DElta12 AutoPolis_#97</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@900&display=swap');
+        body { margin: 0; background: #000; color: #fff; font-family: 'Roboto Condensed', sans-serif; overflow: hidden; height: 100dvh; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        #car_no_display { font-size: 15vw; line-height: 1; color: #00ffff; text-shadow: 0 0 20px rgba(0,255,255,0.5); position: fixed; top: 10%; }
+        #status_label { font-size: 8vw; color: #ff9500; text-align: center; width: 90%; margin-top: 20px; line-height: 1.2; }
+        #gps_info { position: fixed; bottom: 20px; font-family: monospace; font-size: 4vw; color: #0f0; text-align: center; width: 100%; opacity: 0.7; }
+        #settings_modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 6000; flex-direction: column; justify-content: center; align-items: center; }
+        .modal-content { width: 80%; background: #222; padding: 30px; border-radius: 15px; border: 1px solid #444; }
+        input { width: 100%; background: #000; color: #fff; border: 1px solid #444; padding: 15px; margin: 15px 0; border-radius: 8px; font-size: 20px; text-align: center; }
+        .btn { border: none; color: #fff; font-weight: 900; border-radius: 10px; font-size: 20px; padding: 20px; width: 100%; cursor: pointer; margin-top: 10px; }
+        #start_overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; z-index: 7000; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        .queue-badge { position: fixed; top: 20px; right: 20px; font-size: 14px; color: #4cd964; font-family: monospace; }
+    </style>
+</head>
+<body>
+
+<div id="start_overlay">
+    <div style="color:#00ffff; font-size:32px; font-weight:900; letter-spacing:5px; margin-bottom:40px;">TRACK MASTER</div>
+    <button id="connect_ble_btn" style="background:#4cd964; border:none; padding:30px 60px; font-size:24px; font-weight:900; border-radius:15px;">CONNECT M5</button>
+</div>
+
+<div id="car_no_display"># --</div>
+<div id="status_label">READY</div>
+<div id="gps_info">BLE: OFF | SPD: 0</div>
+<div id="queue_status" class="queue-badge">Q:0</div>
+
+<div style="position:fixed; bottom:120px; display:flex; gap:10px;">
+    <button onclick="document.getElementById('settings_modal').style.display='flex'" style="background:#333; color:#fff; border:none; padding:15px 20px; border-radius:8px; font-weight:bold;">SETTING</button>
+    <button onclick="sendTest()" style="background:#0055ff; color:#fff; border:none; padding:15px 20px; border-radius:8px; font-weight:bold;">TEST送信</button>
+    <button onclick="if(confirm('RESET SYSTEM?')) location.reload()" style="background:#500; color:#fff; border:none; padding:15px 20px; border-radius:8px; font-weight:bold;">RESET</button>
+</div>
+
+<div id="settings_modal">
+    <div class="modal-content">
+        <div style="color:#bbb; font-size:14px;">CAR NUMBER</div>
+        <input type="text" id="input_car_no" value="00">
+        <button class="btn" style="background:#444;" id="btn_close">CLOSE</button>
+    </div>
+</div>
+
+<script>
+    const GOOGLE_SHEET_URL = "https://script.google.com/macros/s/AKfycbwdNKHjJJBLkSe6gMlt4t6eihzd3GnjBzPAB8Au1ddRjDpSHrfztqJELnEOC4mJ1gFJ9Q/exec";
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+    // ゲート定義：オートポリス用に座標のみ更新
+    const FINISH_LINE = { name: 'FIN', p1: { lat: 33.038886, lng: 130.973430 }, p2: { lat: 33.038552, lng: 130.973119 } };
+    const ALL_GATES = [
+        { name: 'D1', p1: { lat: 33.036543, lng: 130.977513 }, p2: { lat: 33.036226, lng: 130.977237 } },
+        { name: 'D2', p1: { lat: 33.033662, lng: 130.978804 }, p2: { lat: 33.034182, lng: 130.978307 } },
+        { name: 'D3(S1)', p1: { lat: 33.033349, lng: 130.973664 }, p2: { lat: 33.033487, lng: 130.974040 } },
+        { name: 'D4', p1: { lat: 33.033902, lng: 130.973031 }, p2: { lat: 33.034183, lng: 130.973059 } },
+        { name: 'D5', p1: { lat: 33.034430, lng: 130.971734 }, p2: { lat: 33.034106, lng: 130.972059 } },
+        { name: 'D6', p1: { lat: 33.036597, lng: 130.971965 }, p2: { lat: 33.036814, lng: 130.972143 } },
+        { name: 'D7(S2)', p1: { lat: 33.039170, lng: 130.970350 }, p2: { lat: 33.039250, lng: 130.970697 } },
+        { name: 'D8', p1: { lat: 33.039055, lng: 130.969776 }, p2: { lat: 33.039118, lng: 130.969479 } },
+        { name: 'D9', p1: { lat: 33.035211, lng: 130.967873 }, p2: { lat: 33.035523, lng: 130.967809 } },
+        { name: 'D10', p1: { lat: 33.036685, lng: 130.966352 }, p2: { lat: 33.036594, lng: 130.966785 } },
+        { name: 'D11', p1: { lat: 33.038612, lng: 130.967956 }, p2: { lat: 33.038348, lng: 130.967931 } },
+        { name: 'D12', p1: { lat: 33.039831, lng: 130.968990 }, p2: { lat: 33.039811, lng: 130.969340 } }
+    ];
+
+    let isRunning = false, lastLat = null, lastLng = null, lastTime = 0;
+    let lapCount = 0;
+    let currentMaxSpeed = 0; 
+    let passedGatesInCurrentLap = new Set();
+    let bleCharacteristic = null;
+    let sendQueue = [];
+    let isSending = false;
+
+    // 1. GAS送信キュー
+    async function processQueue() {
+        if (isSending || sendQueue.length === 0) return;
+        isSending = true;
+        
+        const data = sendQueue[0];
+        document.getElementById('queue_status').innerText = `Q:${sendQueue.length}`;
+
+        try {
+            const response = await fetch(GOOGLE_SHEET_URL, {
+                method: "POST",
+                mode: "no-cors",
+                body: JSON.stringify(data)
+            });
+            sendQueue.shift(); 
+        } catch (e) {
+            console.error("Transmission failed, will retry:", e);
+        } finally {
+            isSending = false;
+            document.getElementById('queue_status').innerText = `Q:${sendQueue.length}`;
+            if (sendQueue.length > 0) {
+                setTimeout(processQueue, 200);
+            }
+        }
+    }
+
+    function addToQueue(status, ts, extra = {}) {
+        const carNo = document.getElementById('input_car_no').value;
+        const payload = {
+            car_no: carNo,
+            status: status,
+            ts: Math.floor(ts),
+            lap: lapCount,
+            ...extra
+        };
+        sendQueue.push(payload);
+        processQueue();
+    }
+
+    // 2. TEST送信ボタン用
+    function sendTest() {
+        addToQueue("TEST", Date.now(), { v_max: "0.0" });
+        document.getElementById('status_label').innerText = "TEST送信中...";
+    }
+
+    // 3. 交差判定ロジック (Hybrid)
+    function checkGateHybrid(p1, p2, gate, t1, t2) {
+        if (t1 <= 0) return null;
+        const u_b = (gate.p2.lat - gate.p1.lat) * (p2.lng - p1.lng) - (gate.p2.lng - gate.p1.lng) * (p2.lat - p1.lat);
+        if (u_b === 0) return null;
+        const ua = ((gate.p2.lng - gate.p1.lng) * (p1.lat - gate.p1.lat) - (gate.p2.lat - gate.p1.lat) * (p1.lng - gate.p1.lng)) / u_b;
+        const ub = ((p2.lng - p1.lng) * (p1.lat - gate.p1.lat) - (p2.lat - p1.lat) * (p1.lng - gate.p1.lng)) / u_b;
+        if (ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1) {
+            return t1 + (t2 - t1) * ua;
+        }
+        return null;
+    }
+
+    // 4. BLE通信関連
+    async function connectBLE() {
+        try {
+            const device = await navigator.bluetooth.requestDevice({
+                filters: [{ name: "M5_SUZUKA_PRO" }],
+                optionalServices: [SERVICE_UUID]
+            });
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            bleCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+            await bleCharacteristic.startNotifications();
+            bleCharacteristic.addEventListener('characteristicvaluechanged', handleBLEData);
+            
+            document.getElementById('start_overlay').style.display = 'none';
+            document.getElementById('gps_info').innerText = "BLE: CONNECTED";
+            
+            device.addEventListener('gattserverdisconnected', () => {
+                alert("BLE DISCONNECTED");
+                location.reload();
+            });
+        } catch (error) { console.error(error); }
+    }
+
+    function handleBLEData(event) {
+        const value = new TextDecoder().decode(event.target.value);
+        const parts = value.trim().split(',');
+        const now = Date.now();
+
+        if (parts[0] === 'G') {
+            const lat = parseFloat(parts[1]);
+            const lng = parseFloat(parts[2]);
+            const speed = parseFloat(parts[3]);
+            
+            document.getElementById('gps_info').innerText = `SPD: ${speed.toFixed(0)} (5Hz)`;
+
+            if (speed > currentMaxSpeed) {
+                currentMaxSpeed = speed;
+            }
+
+            if (!isRunning && speed > 20) {
+                isRunning = true;
+                document.getElementById('status_label').innerText = "LIVE TRACKING";
+                document.getElementById('status_label').style.color = "#4cd964";
+            }
+
+            if (lastLat !== null && lastTime > 0) {
+                const p1 = { lat: lastLat, lng: lastLng };
+                const p2 = { lat: lat, lng: lng };
+                
+                // 1. 各ゲート判定
+                ALL_GATES.forEach((gate) => {
+                    const cross = checkGateHybrid(p1, p2, gate, lastTime, now);
+                    if (cross && !passedGatesInCurrentLap.has(gate.name)) {
+                        passedGatesInCurrentLap.add(gate.name);
+                        addToQueue(gate.name, cross);
+                        document.getElementById('status_label').innerText = `POINT: ${gate.name}`;
+                    }
+                });
+
+                // 2. フィニッシュライン判定
+                const lapCross = checkGateHybrid(p1, p2, FINISH_LINE, lastTime, now);
+                if (lapCross && (now - lastTime < 5000)) { 
+                    addToQueue("FIN", lapCross, { v_max: currentMaxSpeed.toFixed(1) });
+                    document.getElementById('status_label').innerText = `LAP ${lapCount} COMPLETED`;
+                    lapCount++;
+                    passedGatesInCurrentLap.clear();
+                    currentMaxSpeed = 0;
+                }
+            }
+            lastLat = lat; lastLng = lng; lastTime = now;
+        }
+    }
+
+    document.getElementById('connect_ble_btn').onclick = connectBLE;
+
+    document.getElementById('btn_close').onclick = () => {
+        const carNum = document.getElementById('input_car_no').value;
+        localStorage.setItem("TSTS_CAR", carNum);
+        document.getElementById('car_no_display').innerText = "# " + carNum;
+        document.getElementById('settings_modal').style.display = 'none';
+    };
+    
+    window.onload = () => {
+        const car = localStorage.getItem("TSTS_CAR") || "9";
+        document.getElementById('input_car_no').value = car;
+        document.getElementById('car_no_display').innerText = "# " + car;
+    };
+</script>
+</body>
+</html>
